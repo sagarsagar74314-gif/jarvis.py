@@ -1,0 +1,431 @@
+# jarvis.py
+import webbrowser, datetime, subprocess, random, re, json
+import urllib.request, urllib.parse
+
+GEMINI_KEY = ""   # अपनी Gemini key यहाँ " " के बीच डालिए (खाली छोड़ सकते हैं)
+MODEL = "gemini-flash-latest"
+NOTES = "notes.txt"
+
+APPS = [
+    (["youtube", "यूट्यूब"], "com.google.android.youtube"),
+    (["whatsapp", "व्हाट्सएप"], "com.whatsapp"),
+    (["chrome", "क्रोम"], "com.android.chrome"),
+    (["instagram", "इंस्टाग्राम"], "com.instagram.android"),
+    (["facebook", "फेसबुक"], "com.facebook.katana"),
+    (["telegram", "टेलीग्राम"], "org.telegram.messenger"),
+    (["gmail", "जीमेल"], "com.google.android.gm"),
+    (["maps", "मैप"], "com.google.android.apps.maps"),
+    (["playstore", "प्ले स्टोर"], "com.android.vending"),
+    (["settings", "सेटिंग"], "com.android.settings"),
+]
+
+JOKES = [
+    "टीचर: 5 में से 2 गए तो? बच्चा: 3 बच गए, जो पास हो गए!",
+    "पापा: इतने कम नंबर क्यों? बेटा: पापा, बाकी के नंबर दूसरों को मिल गए।",
+    "मोबाइल बोला: चार्ज कर दो। मैंने कहा: कल कर दूँगा। वह बोला: कल मैं ज़िंदा नहीं मिलूँगा।",
+]
+
+def ai_jawab(sawal):
+    if not GEMINI_KEY:
+        return "मुझे यह समझ नहीं आया। (Gemini key डालेंगे तो हर सवाल का जवाब दूँगा।)"
+    try:
+        url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+               + MODEL + ":generateContent?key=" + GEMINI_KEY)
+        body = json.dumps({"contents": [{"parts": [{"text":
+               "छोटा जवाब हिंदी में दो: " + sawal}]}]}).encode()
+        req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
+        data = json.loads(urllib.request.urlopen(req, timeout=20).read())
+        return data["candidates"][0]["content"]["parts"][0]["text"]
+    except Exception as e:
+        return "AI से जवाब नहीं मिला: " + str(e)
+
+def app_kholo(s):
+    for naam, pkg in APPS:
+        for n in naam:
+            if n in s:
+                try:
+                    r = subprocess.run(
+                        ["monkey", "-p", pkg, "-c",
+                         "android.intent.category.LAUNCHER", "1"],
+                        capture_output=True, text=True, timeout=10)
+                    if "No activities" in r.stdout + r.stderr:
+                        return naam[0] + " फ़ोन में नहीं मिला।"
+                    return naam[0] + " खोल रहा हूँ।"
+                except Exception:
+                    return "ऐप नहीं खुल पाया।"
+    return "कौन सा ऐप खोलूँ, यह मुझे पता नहीं।"
+
+def mausam(s):
+    shehar = s
+    for w in ["weather", "मौसम", "kaisa", "hai", "बताओ", "in", "का"]:
+        shehar = shehar.replace(w, "")
+    shehar = shehar.strip() or "Delhi"
+    try:
+        url = "https://wttr.in/" + urllib.parse.quote(shehar) + "?format=3"
+        return urllib.request.urlopen(url, timeout=15).read().decode()
+    except Exception:
+        return "मौसम नहीं मिल पाया, इंटरनेट देखिए।"
+
+def hisab(s):
+    expr = re.sub(r"[^0-9+\-*/(). ]", "", s)
+    if not re.fullmatch(r"[0-9+\-*/(). ]+", expr.strip() or "x"):
+        return "हिसाब समझ नहीं आया। जैसे लिखिए: calculate 5+3*2"
+    try:
+        return "जवाब: " + str(eval(expr, {"__builtins__": {}}))
+    except Exception:
+        return "हिसाब में गड़बड़ है।"
+
+def jawab(sawal):
+    s = sawal.lower().strip()
+    kholo = ["open", "kholo", "khol", "खोल", "चालू"]
+
+    if s in ["hi", "hello", "hey", "नमस्ते", "jarvis", "जार्विस"]:
+        return "नमस्ते! मैं Jarvis हूँ। बताइए क्या करूँ?"
+    if "naam" in s or "नाम" in s or "name" in s:
+        return "मेरा नाम Jarvis है।"
+    if "time" in s or "समय" in s or "टाइम" in s:
+        return "अभी समय है " + datetime.datetime.now().strftime("%I:%M %p")
+    if "date" in s or "तारीख" in s or "आज का दिन" in s:
+        return "आज की तारीख " + datetime.datetime.now().strftime("%d-%m-%Y")
+    if any(k in s for k in kholo):
+        return app_kholo(s)
+    if s.startswith(("play ", "गाना ", "गाने ")):
+        गाना = sawal.split(" ", 1)[1]
+        webbrowser.open("https://www.youtube.com/results?search_query="
+                        + urllib.parse.quote(गाना))
+        return "यूट्यूब पर खोज रहा हूँ: " + गाना
+    if s.startswith(("search ", "खोजो ", "सर्च ")):
+        q = sawal.split(" ", 1)[1]
+        webbrowser.open("https://www.google.com/search?q=" + urllib.parse.quote(q))
+        return "गूगल पर खोज रहा हूँ: " + q
+    if "weather" in s or "मौसम" in s:
+        return mausam(s)
+    if s.startswith(("calculate", "calc", "हिसाब")):
+        return hisab(s)
+    if "notes" in s or "नोट्स" in s:
+        if "saaf" in s or "साफ" in s:
+            if input("पक्का सारे नोट्स मिटाऊँ? (yes/no): ").lower() == "yes":
+                open(NOTES, "w").close()
+                return "नोट्स साफ़ हो गए।"
+            return "ठीक है, नहीं मिटाए।"
+        try:
+            return open(NOTES, encoding="utf-8").read() or "कोई नोट नहीं है।"
+        except FileNotFoundError:
+            return "कोई नोट नहीं है।"
+    if s.startswith(("note ", "नोट ")):
+        with open(NOTES, "a", encoding="utf-8") as f:
+            f.write("- " + sawal.split(" ", 1)[1] + "\n")
+        return "नोट सेव हो गया।"
+    num = re.search(r"\d{10}", s)
+    if num and ("call" in s or "कॉल" in s):
+        webbrowser.open("tel:" + num.group())
+        return "डायलर खोल रहा हूँ, हरा बटन आप दबाइए।"
+    if num and ("message" in s or "मैसेज" in s):
+        text = s.split(num.group(), 1)[1].strip()
+        webbrowser.open("https://wa.me/91" + num.group()
+                        + "?text=" + urllib.parse.quote(text))
+        return "WhatsApp खोल रहा हूँ, भेजने का बटन आप दबाइए।"
+    if "joke" in s or "जोक" in s or "चुटकुला" in s:
+        return random.choice(JOKES)
+    return ai_jawab(sawal)
+def app_kholo(s):
+    links = {
+        "com.google.android.youtube": "https://www.youtube.com",
+        "com.whatsapp": "https://wa.me/",
+        "com.android.chrome": "https://www.google.com",
+        "com.instagram.android": "https://www.instagram.com",
+        "com.facebook.katana": "https://www.facebook.com",
+        "org.telegram.messenger": "https://t.me/",
+        "com.google.android.gm": "mailto:",
+        "com.google.android.apps.maps": "https://maps.google.com",
+        "com.android.vending": "https://play.google.com/store",
+    }
+    for naam, pkg in APPS:
+        for n in naam:
+            if n in s:
+                if pkg in links:
+                    webbrowser.open(links[pkg])
+                    return naam[0] + " खोल रहा हूँ।"
+                return naam[0] + " इस तरीके से नहीं खुलता।"
+    return "कौन सा ऐप खोलूँ, यह मुझे पता नहीं।"
+def app_kholo(s):
+    ऐप = [
+        (["youtube", "यूट्यूब"], "https://www.youtube.com"),
+        (["whatsapp", "व्हाट्सएप"], "https://wa.me/"),
+        (["instagram", "इंस्टाग्राम"], "https://www.instagram.com"),
+        (["facebook", "फेसबुक"], "https://www.facebook.com"),
+        (["telegram", "टेलीग्राम"], "https://t.me/"),
+        (["gmail", "जीमेल"], "mailto:"),
+        (["maps", "मैप"], "https://maps.google.com"),
+        (["playstore", "प्ले स्टोर"], "https://play.google.com/store"),
+        (["chrome", "google", "क्रोम", "गूगल"], "https://www.google.com"),
+        (["twitter", "ट्विटर"], "https://x.com"),
+        (["snapchat", "स्नैपचैट"], "https://www.snapchat.com"),
+        (["spotify", "स्पॉटिफाई"], "https://open.spotify.com"),
+        (["jiosaavn", "saavn", "सावन"], "https://www.jiosaavn.com"),
+        (["amazon", "अमेज़न"], "https://www.amazon.in"),
+        (["flipkart", "फ्लिपकार्ट"], "https://www.flipkart.com"),
+        (["netflix", "नेटफ्लिक्स"], "https://www.netflix.com"),
+        (["hotstar", "हॉटस्टार"], "https://www.hotstar.com"),
+        (["paytm", "पेटीएम"], "https://paytm.com"),
+        (["linkedin", "लिंक्डइन"], "https://www.linkedin.com"),
+        (["pinterest", "पिनटेरेस्ट"], "https://www.pinterest.com"),
+        (["zomato", "ज़ोमैटो"], "https://www.zomato.com"),
+        (["swiggy", "स्विगी"], "https://www.swiggy.com"),
+        (["uber", "उबर"], "https://m.uber.com"),
+        (["drive", "ड्राइव"], "https://drive.google.com"),
+        (["photos", "फोटो"], "https://photos.google.com"),
+        (["translate", "ट्रांसलेट"], "https://translate.google.com"),
+        (["chatgpt"], "https://chatgpt.com"),
+        (["gemini", "जेमिनी"], "https://gemini.google.com"),
+        (["github"], "https://github.com"),
+    ]
+    for naam, link in ऐप:
+        for n in naam:
+            if n in s:
+                webbrowser.open(link)
+                return naam[0] + " खोल रहा हूँ।"
+    return "यह ऐप अभी लिस्ट में नहीं है।"
+def pehla_video(naam):
+    try:
+        url = ("https://www.youtube.com/results?search_query="
+               + urllib.parse.quote(naam))
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en"})
+        html = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", "ignore")
+        m = re.search(r'"videoId":"([\w-]{11})"', html)
+        return m.group(1) if m else None
+    except Exception:
+        return None
+
+_purana_jawab = jawab
+
+def jawab(sawal):
+    s = sawal.lower().strip()
+    if s.startswith(("play ", "गाना ", "गाने ")):
+        naam = sawal.split(" ", 1)[1]
+        vid = pehla_video(naam)
+        if vid:
+            webbrowser.open("https://www.youtube.com/watch?v=" + vid)
+            return "चला रहा हूँ: " + naam
+    return _purana_jawab(sawal)
+import time
+
+def ai_jawab(sawal):
+    if not GEMINI_KEY:
+        return "Gemini key नहीं डली है।"
+    for model in ["gemini-flash-latest", "gemini-flash-lite-latest",
+                  "gemini-3.5-flash", "gemini-3.6-flash"]:
+        try:
+            url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+                   + model + ":generateContent?key=" + GEMINI_KEY)
+            body = json.dumps({"contents": [{"parts": [{"text":
+                   "छोटा जवाब हिंदी में दो: " + sawal}]}]}).encode()
+            req = urllib.request.Request(
+                url, body, {"Content-Type": "application/json"})
+            data = json.loads(urllib.request.urlopen(req, timeout=12).read())
+            return data["candidates"][0]["content"]["parts"][0]["text"]
+        except Exception:
+            time.sleep(1)
+    return "अभी Gemini व्यस्त है, थोड़ी देर बाद फिर कोशिश कीजिए।"
+def bolo(text):
+    try:
+        t = text.replace("*", "")[:180]
+        url = ("https://translate.google.com/translate_tts"
+               "?ie=UTF-8&client=tw-ob&tl=hi&q=" + urllib.parse.quote(t))
+        webbrowser.open(url)
+    except Exception:
+        pass
+import xml.etree.ElementTree as ET
+
+def khabar():
+    try:
+        url = "https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        data = urllib.request.urlopen(req, timeout=15).read()
+        items = ET.fromstring(data).findall(".//item/title")[:5]
+        return "\n".join(str(i + 1) + ". " + t.text for i, t in enumerate(items))
+    except Exception:
+        return "खबर नहीं मिल पाई, इंटरनेट देखिए।"
+
+_jawab_bina_khabar = jawab
+
+def jawab(sawal):
+    s = sawal.lower()
+    if "news" in s or "khabar" in s or "खबर" in s or "समाचार" in s:
+        return khabar()
+    return _jawab_bina_khabar(sawal)
+def khabar(topic=""):
+    try:
+        if topic:
+            url = ("https://news.google.com/rss/search?q="
+                   + urllib.parse.quote(topic) + "&hl=hi&gl=IN&ceid=IN:hi")
+        else:
+            url = "https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        data = urllib.request.urlopen(req, timeout=15).read()
+        items = ET.fromstring(data).findall(".//item/title")[:5]
+        if not items:
+            return "इस विषय पर खबर नहीं मिली।"
+        return "\n".join(str(i + 1) + ". " + t.text for i, t in enumerate(items))
+    except Exception:
+        return "खबर नहीं मिल पाई, इंटरनेट देखिए।"
+
+_jawab_purana2 = jawab
+
+def jawab(sawal):
+    s = sawal.lower()
+    if any(k in s for k in ["news", "khabar", "खबर", "समाचार"]):
+        हटाओ = ["news", "khabar", "खबर", "समाचार", "batao", "बताओ",
+                 "ki", "की", "ka", "का", "ke", "के", "bare", "बारे",
+                 "mein", "में", "about"]
+        topic = " ".join(w for w in s.split() if w not in हटाओ)
+        return khabar(topic)
+    return _jawab_purana2(sawal)
+TODO = "todo.txt"
+
+def todo_padho():
+    try:
+        return open(TODO, encoding="utf-8").read().splitlines()
+    except FileNotFoundError:
+        return []
+
+def todo_likho(lines):
+    with open(TODO, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + ("\n" if lines else ""))
+
+def todo(sawal):
+    baki = sawal.split(" ", 1)[1].strip() if " " in sawal else ""
+    lines = todo_padho()
+    if baki.lower() in ["", "dikhao", "list", "दिखाओ"]:
+        if not lines:
+            return "टू-डू लिस्ट खाली है।"
+        return "\n".join(str(i + 1) + ". " + l for i, l in enumerate(lines))
+    if baki.lower().startswith(("hatao", "हटाओ", "done")):
+        parts = baki.split()
+        if len(parts) > 1 and parts[1].isdigit() and 1 <= int(parts[1]) <= len(lines):
+            kaam = lines.pop(int(parts[1]) - 1)
+            todo_likho(lines)
+            return "हटा दिया: " + kaam
+        return "नंबर बताइए, जैसे: todo hatao 1"
+    lines.append(baki)
+    todo_likho(lines)
+    return "जोड़ लिया: " + baki
+
+def anuvad(text):
+    try:
+        hindi = any("\u0900" <= c <= "\u097f" for c in text)
+        tl = "en" if hindi else "hi"
+        url = ("https://translate.googleapis.com/translate_a/single"
+               "?client=gtx&sl=auto&tl=" + tl + "&dt=t&q="
+               + urllib.parse.quote(text))
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        data = json.loads(urllib.request.urlopen(req, timeout=15).read())
+        return "".join(part[0] for part in data[0])
+    except Exception:
+        return "अनुवाद नहीं हो पाया, इंटरनेट देखिए।"
+
+_jawab_purana3 = jawab
+
+def jawab(sawal):
+    s = sawal.lower().strip()
+    if s.startswith("todo"):
+        return todo(sawal)
+    if s.startswith(("translate ", "anuvad ", "अनुवाद ")) and "kholo" not in s:
+        return anuvad(sawal.split(" ", 1)[1])
+    return _jawab_purana3(sawal)
+def wiki(topic):
+    for bhasha in ["hi", "en"]:
+        try:
+            url = ("https://" + bhasha + ".wikipedia.org/w/api.php?action=query"
+                   "&prop=extracts&exintro=1&explaintext=1&exchars=500"
+                   "&generator=search&gsrlimit=1&format=json&gsrsearch="
+                   + urllib.parse.quote(topic))
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            data = json.loads(urllib.request.urlopen(req, timeout=15).read())
+            page = list(data["query"]["pages"].values())[0]
+            return page["title"] + ": " + page["extract"]
+        except Exception:
+            continue
+    return "इस बारे में जानकारी नहीं मिली।"
+
+_jawab_purana4 = jawab
+
+def jawab(sawal):
+    s = sawal.lower().strip()
+    if s.startswith(("wiki ", "jankari ", "जानकारी ")):
+        return wiki(sawal.split(" ", 1)[1])
+    return _jawab_purana4(sawal)
+ITIHAS = []
+
+def ai_jawab(sawal):
+    if not GEMINI_KEY:
+        return "Gemini key नहीं डली है।"
+    ITIHAS.append({"role": "user", "parts": [{"text": sawal}]})
+    msgs = ITIHAS[-7:]
+    for model in ["gemini-flash-latest", "gemini-flash-lite-latest",
+                  "gemini-3.5-flash", "gemini-3.6-flash"]:
+        try:
+            url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+                   + model + ":generateContent?key=" + GEMINI_KEY)
+            body = json.dumps({
+                "system_instruction": {"parts": [{"text": "छोटा जवाब हिंदी में दो।"}]},
+                "contents": msgs}).encode()
+            req = urllib.request.Request(
+                url, body, {"Content-Type": "application/json"})
+            data = json.loads(urllib.request.urlopen(req, timeout=12).read())
+            text = data["candidates"][0]["content"]["parts"][0]["text"]
+            ITIHAS.append({"role": "model", "parts": [{"text": text}]})
+            return text
+        except Exception:
+            time.sleep(1)
+    ITIHAS.pop()
+    return "अभी Gemini व्यस्त है, थोड़ी देर बाद फिर कोशिश कीजिए।"
+
+def bhav(s):
+    sikke = {"dollar": "USD", "डॉलर": "USD", "euro": "EUR",
+             "यूरो": "EUR", "pound": "GBP", "पाउंड": "GBP"}
+    for k, v in sikke.items():
+        if k in s:
+            try:
+                url = "https://open.er-api.com/v6/latest/" + v
+                data = json.loads(urllib.request.urlopen(url, timeout=15).read())
+                return "1 " + v + " = ₹" + str(round(data["rates"]["INR"], 2))
+            except Exception:
+                return "भाव नहीं मिल पाया, इंटरनेट देखिए।"
+    return "कौन सी करेंसी का भाव चाहिए?"
+
+_jawab_purana5 = jawab
+
+def jawab(sawal):
+    s = sawal.lower().strip()
+    if any(k in s for k in ["dollar", "डॉलर", "euro", "यूरो", "pound", "पाउंड"]) \
+            and any(k in s for k in ["rate", "bhav", "भाव", "रेट"]):
+        return bhav(s)
+    return _jawab_purana5(sawal)
+_jawab_purana6 = jawab
+
+def jawab(sawal):
+    s = sawal.lower().strip()
+    pehle = s.split(" ", 1)[0]
+    if pehle in ["install", "download", "इंस्टॉल", "डाउनलोड",
+                 "uninstall", "delete", "डिलीट", "अनइंस्टॉल"] and " " in s:
+        naam = sawal.split(" ", 1)[1]
+        webbrowser.open("https://play.google.com/store/search?q="
+                        + urllib.parse.quote(naam) + "&c=apps")
+        if pehle in ["uninstall", "delete", "डिलीट", "अनइंस्टॉल"]:
+            return "प्ले स्टोर खोल रहा हूँ। ऐप पर टैप करके Uninstall दबाइए: " + naam
+        return "प्ले स्टोर खोल रहा हूँ। ऐप पर टैप करके Install दबाइए: " + naam
+    return _jawab_purana6(sawal)
+def main():
+    print("Jarvis शुरू। बंद करने के लिए 'exit' लिखें।")
+    while True:
+        sawal = input("आप: ")
+        if sawal.lower().strip() == "exit":
+            break
+        jab = jawab(sawal).replace("*", "")
+        print("Jarvis:", jab)
+        if not sawal.lower().startswith("play"):
+            bolo(jab)
+
+main()
